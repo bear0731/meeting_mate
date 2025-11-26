@@ -1,11 +1,30 @@
+export const onRequestOptions = async () => {
+    return new Response(null, {
+        headers: {
+            "Access-Control-Allow-Origin": "*",
+            "Access-Control-Allow-Methods": "POST, OPTIONS",
+            "Access-Control-Allow-Headers": "Content-Type",
+        },
+    });
+};
+
 export async function onRequestPost({ request, env }) {
+    const corsHeaders = {
+        "Access-Control-Allow-Origin": "*",
+        "Access-Control-Allow-Methods": "POST, OPTIONS",
+        "Access-Control-Allow-Headers": "Content-Type",
+    };
+
     try {
         const { transcript } = await request.json();
 
         if (!transcript) {
             return new Response(JSON.stringify({ error: 'Missing transcript' }), {
                 status: 400,
-                headers: { 'Content-Type': 'application/json' }
+                headers: {
+                    'Content-Type': 'application/json',
+                    ...corsHeaders
+                }
             });
         }
 
@@ -41,13 +60,19 @@ export async function onRequestPost({ request, env }) {
         }
 
         return new Response(content, {
-            headers: { 'Content-Type': 'application/json' }
+            headers: {
+                'Content-Type': 'application/json',
+                ...corsHeaders
+            }
         });
 
     } catch (e) {
         return new Response(JSON.stringify({ error: e.message }), {
             status: 500,
-            headers: { 'Content-Type': 'application/json' }
+            headers: {
+                'Content-Type': 'application/json',
+                ...corsHeaders
+            }
         });
     }
 }

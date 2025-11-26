@@ -1,7 +1,6 @@
 import { useState, useEffect, useRef } from 'react';
-import { Mic, Square, FileText, Mail, Sparkles, RefreshCw, CheckCircle2, AlertCircle, Users, Link as LinkIcon, Settings } from 'lucide-react';
+import { Mic, Square, FileText, Mail, Sparkles, RefreshCw, CheckCircle2, AlertCircle, Settings, Link as LinkIcon } from 'lucide-react';
 import { useSpeechRecognition } from './hooks/useSpeechRecognition';
-import { useCollaboration } from './hooks/useCollaboration';
 import emailjs from '@emailjs/browser';
 
 interface EmailConfig {
@@ -26,12 +25,7 @@ function App() {
   const [isSummarizing, setIsSummarizing] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  // Collaboration
-  const [username, setUsername] = useState('User ' + Math.floor(Math.random() * 1000));
-  const [userEmail, setUserEmail] = useState('');
-  const { myId, connectToPeer, broadcastMessage, messages, participants, error: collabError } = useCollaboration(username, userEmail);
-  const [joinId, setJoinId] = useState('');
-  const [showJoinModal, setShowJoinModal] = useState(false);
+  // Email State
   const [showEmailModal, setShowEmailModal] = useState(false);
   const [emailRecipients, setEmailRecipients] = useState('');
 
@@ -46,58 +40,32 @@ function App() {
 
   const transcriptEndRef = useRef<HTMLDivElement>(null);
 
-  // Check for join link on load
+  // Load EmailJS config from localStorage on mount
   useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    const inviteId = params.get('join');
-    if (inviteId) {
-      setJoinId(inviteId);
-      setShowJoinModal(true);
+    const savedConfig = localStorage.getItem('meeting-mate-email-config');
+    if (savedConfig) {
+      try {
+        setEmailConfig(JSON.parse(savedConfig));
+      } catch (e) {
+        console.error('Failed to parse saved email config');
+      }
     }
   }, []);
+
+  const saveEmailConfig = (config: EmailConfig) => {
+    setEmailConfig(config);
+    localStorage.setItem('meeting-mate-email-config', JSON.stringify(config));
+    setShowEmailSettings(false);
+  };
 
   // Auto-scroll to bottom of transcript
   useEffect(() => {
     transcriptEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [transcriptHistory, interimTranscript, messages]);
-
-  // Sync local speech to collaboration
-  // We use a ref to track the last broadcasted index to avoid duplicates
-  const lastBroadcastIndex = useRef(-1);
-
-  useEffect(() => {
-    // If history was cleared, reset index
-    if (transcriptHistory.length === 0) {
-      lastBroadcastIndex.current = -1;
-      return;
-    }
-
-    // Broadcast only new segments
-    if (transcriptHistory.length > lastBroadcastIndex.current + 1) {
-      // There are new segments. 
-      // We iterate from the next expected index up to the current length
-      for (let i = lastBroadcastIndex.current + 1; i < transcriptHistory.length; i++) {
-        const segment = transcriptHistory[i];
-        broadcastMessage(segment.text);
-      }
-      lastBroadcastIndex.current = transcriptHistory.length - 1;
-    }
-  }, [transcriptHistory, broadcastMessage]);
-
-  // Pre-fill recipients when opening email modal
-  useEffect(() => {
-    if (showEmailModal && participants.length > 0) {
-      const emails = participants
-        .map(p => p.email)
-        .filter(email => email && email.trim() !== '')
-        .join(', ');
-      setEmailRecipients(emails);
-    }
-  }, [showEmailModal, participants]);
+  }, [transcriptHistory, interimTranscript]);
 
   const handleSummarize = async () => {
-    // Combine all messages into a single text
-    const fullText = messages.map(m => `${m.senderName}: ${m.text}`).join('\n');
+    // Combine transcript history into a single text
+    const fullText = transcriptHistory.map(s => s.text).join('\n');
 
     if (!fullText) return;
 
@@ -132,8 +100,9 @@ function App() {
 
   const handleSendEmail = async () => {
     if (!summary) return;
+
+    // Check if EmailJS is configured
     if (!emailConfig.serviceId || !emailConfig.templateId || !emailConfig.publicKey) {
-      alert('Please configure EmailJS settings first.');
       setShowEmailSettings(true);
       return;
     }
@@ -158,17 +127,9 @@ function App() {
       setShowEmailModal(false);
     } catch (error) {
       console.error('FAILED...', error);
-      alert('Failed to send email. Please check your EmailJS configuration.');
+      alert('Failed to send email. Please check your configuration.');
     } finally {
       setIsSendingEmail(false);
-    }
-  };
-
-  const copyInviteLink = () => {
-    if (myId) {
-      const url = `${window.location.origin}${window.location.pathname}?join=${myId}`;
-      navigator.clipboard.writeText(url);
-      alert('Invite link copied to clipboard!');
     }
   };
 
@@ -185,106 +146,11 @@ function App() {
               Meeting Mate
             </h1>
             <p className="text-xs text-slate-500 font-medium tracking-wide uppercase">
-              {participants.length > 0 ? `${participants.length} Participants` : 'Personal Session'}
+              Personal Assistant
             </p>
           </div>
         </div>
-        <div className="flex items-center gap-3">
-          <button
-            onClick={() => setShowJoinModal(!showJoinModal)}
-            className="px-4 py-2 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-sm font-medium transition-colors flex items-center gap-2"
-          >
-            <Users className="w-4 h-4" />
-            {myId ? 'Invite / Join' : 'Connecting...'}
-          </button>
-        </div>
       </header>
-
-      {/* Join Modal */}
-      {showJoinModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-4">
-          <div className="bg-slate-900 border border-white/10 rounded-2xl p-6 w-full max-w-md shadow-2xl">
-            <h3 className="text-lg font-semibold mb-4">Collaboration Setup</h3>
-
-            {collabError && (
-              <div className="mb-4 p-3 bg-rose-500/10 border border-rose-500/20 rounded-lg text-rose-400 text-xs flex items-center gap-2">
-                <AlertCircle className="w-4 h-4" />
-                {collabError}
-              </div>
-            )}
-
-            <div className="space-y-4">
-              <div>
-                <label className="block text-xs text-slate-400 mb-1 uppercase tracking-wider">Your Name</label>
-                <input
-                  type="text"
-                  value={username}
-                  onChange={(e) => setUsername(e.target.value)}
-                  className="w-full bg-black/20 border border-white/10 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-indigo-500"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs text-slate-400 mb-1 uppercase tracking-wider">Your Email (Optional)</label>
-                <input
-                  type="email"
-                  placeholder="To receive summaries"
-                  value={userEmail}
-                  onChange={(e) => setUserEmail(e.target.value)}
-                  className="w-full bg-black/20 border border-white/10 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-indigo-500"
-                />
-              </div>
-
-              <div className="p-4 bg-white/5 rounded-xl border border-white/5">
-                <label className="block text-xs text-slate-400 mb-2 uppercase tracking-wider">Invite Link</label>
-                <div className="flex gap-2">
-                  <code className="flex-1 bg-black/40 px-3 py-2 rounded-lg text-xs font-mono text-indigo-300 truncate">
-                    {myId ? `${window.location.origin}?join=${myId}` : (collabError ? 'Connection Failed' : 'Generating...')}
-                  </code>
-                  <button onClick={copyInviteLink} disabled={!myId} className="p-2 hover:bg-white/10 rounded-lg transition-colors disabled:opacity-50">
-                    <LinkIcon className="w-4 h-4" />
-                  </button>
-                </div>
-              </div>
-
-              <div className="relative">
-                <div className="absolute inset-0 flex items-center">
-                  <div className="w-full border-t border-white/10"></div>
-                </div>
-                <div className="relative flex justify-center text-xs uppercase">
-                  <span className="bg-slate-900 px-2 text-slate-500">Or Join Existing</span>
-                </div>
-              </div>
-
-              <div className="flex gap-2">
-                <input
-                  type="text"
-                  placeholder="Enter Host ID"
-                  value={joinId}
-                  onChange={(e) => setJoinId(e.target.value)}
-                  className="flex-1 bg-black/20 border border-white/10 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-indigo-500"
-                />
-                <button
-                  onClick={() => {
-                    connectToPeer(joinId);
-                    setShowJoinModal(false);
-                  }}
-                  className="px-4 py-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg text-sm font-medium transition-colors"
-                >
-                  Join
-                </button>
-              </div>
-            </div>
-
-            <button
-              onClick={() => setShowJoinModal(false)}
-              className="mt-6 w-full py-2 text-slate-400 hover:text-white text-sm transition-colors"
-            >
-              Close
-            </button>
-          </div>
-        </div>
-      )}
 
       {/* Email Modal */}
       {showEmailModal && summary && (
@@ -298,46 +164,74 @@ function App() {
               <button
                 onClick={() => setShowEmailSettings(!showEmailSettings)}
                 className="p-2 hover:bg-white/10 rounded-lg transition-colors text-slate-400 hover:text-white"
-                title="EmailJS Settings"
+                title="Settings"
               >
                 <Settings className="w-4 h-4" />
               </button>
             </div>
 
-            {showEmailSettings ? (
+            {showEmailSettings || (!emailConfig.serviceId && !emailConfig.publicKey) ? (
               <div className="space-y-4 mb-4 p-4 bg-black/20 rounded-xl border border-white/5">
-                <h4 className="text-xs font-semibold text-slate-300 uppercase tracking-wider">EmailJS Configuration</h4>
-                <p className="text-xs text-slate-500">
-                  Create a free account at <a href="https://www.emailjs.com/" target="_blank" className="text-indigo-400 hover:underline">emailjs.com</a>.
-                  Create a service (e.g. Gmail) and a template with variables: <code>{`{{to_email}}`}</code>, <code>{`{{summary}}`}</code>, <code>{`{{action_items}}`}</code>.
+                <div className="flex items-center gap-2 mb-2">
+                  <div className="w-6 h-6 rounded-full bg-indigo-500 flex items-center justify-center text-xs font-bold">1</div>
+                  <h4 className="text-sm font-semibold text-white">One-time Setup</h4>
+                </div>
+                <p className="text-xs text-slate-400 leading-relaxed">
+                  To send emails automatically in the background, we need to connect to a free EmailJS account.
+                  You only need to do this once.
                 </p>
-                <div>
-                  <label className="block text-xs text-slate-400 mb-1">Service ID</label>
-                  <input
-                    type="text"
-                    value={emailConfig.serviceId}
-                    onChange={(e) => setEmailConfig(prev => ({ ...prev, serviceId: e.target.value }))}
-                    className="w-full bg-black/40 border border-white/10 rounded-lg px-3 py-2 text-xs focus:outline-none focus:border-indigo-500"
-                  />
+
+                <div className="grid gap-3">
+                  <a href="https://dashboard.emailjs.com/sign-up" target="_blank" className="text-xs text-indigo-300 hover:text-indigo-200 flex items-center gap-1 hover:underline">
+                    1. Sign up for free at EmailJS <LinkIcon className="w-3 h-3" />
+                  </a>
+                  <div className="text-xs text-slate-500">
+                    2. Create a generic "Gmail" service.
+                  </div>
+                  <div className="text-xs text-slate-500">
+                    3. Create a template with: <code className="text-indigo-300">{`{{to_email}}`}</code>, <code className="text-indigo-300">{`{{summary}}`}</code>, <code className="text-indigo-300">{`{{action_items}}`}</code>
+                  </div>
                 </div>
-                <div>
-                  <label className="block text-xs text-slate-400 mb-1">Template ID</label>
-                  <input
-                    type="text"
-                    value={emailConfig.templateId}
-                    onChange={(e) => setEmailConfig(prev => ({ ...prev, templateId: e.target.value }))}
-                    className="w-full bg-black/40 border border-white/10 rounded-lg px-3 py-2 text-xs focus:outline-none focus:border-indigo-500"
-                  />
+
+                <div className="space-y-3 pt-2">
+                  <div>
+                    <label className="block text-xs text-slate-400 mb-1">Service ID</label>
+                    <input
+                      type="text"
+                      placeholder="e.g. service_xyz"
+                      value={emailConfig.serviceId}
+                      onChange={(e) => setEmailConfig(prev => ({ ...prev, serviceId: e.target.value }))}
+                      className="w-full bg-black/40 border border-white/10 rounded-lg px-3 py-2 text-xs focus:outline-none focus:border-indigo-500"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs text-slate-400 mb-1">Template ID</label>
+                    <input
+                      type="text"
+                      placeholder="e.g. template_abc"
+                      value={emailConfig.templateId}
+                      onChange={(e) => setEmailConfig(prev => ({ ...prev, templateId: e.target.value }))}
+                      className="w-full bg-black/40 border border-white/10 rounded-lg px-3 py-2 text-xs focus:outline-none focus:border-indigo-500"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs text-slate-400 mb-1">Public Key</label>
+                    <input
+                      type="text"
+                      placeholder="e.g. user_123456"
+                      value={emailConfig.publicKey}
+                      onChange={(e) => setEmailConfig(prev => ({ ...prev, publicKey: e.target.value }))}
+                      className="w-full bg-black/40 border border-white/10 rounded-lg px-3 py-2 text-xs focus:outline-none focus:border-indigo-500"
+                    />
+                  </div>
                 </div>
-                <div>
-                  <label className="block text-xs text-slate-400 mb-1">Public Key</label>
-                  <input
-                    type="text"
-                    value={emailConfig.publicKey}
-                    onChange={(e) => setEmailConfig(prev => ({ ...prev, publicKey: e.target.value }))}
-                    className="w-full bg-black/40 border border-white/10 rounded-lg px-3 py-2 text-xs focus:outline-none focus:border-indigo-500"
-                  />
-                </div>
+
+                <button
+                  onClick={() => saveEmailConfig(emailConfig)}
+                  className="w-full py-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg text-xs font-medium transition-colors"
+                >
+                  Save Configuration
+                </button>
               </div>
             ) : (
               <div className="space-y-4">
@@ -415,7 +309,7 @@ function App() {
           </div>
 
           <div className="flex-1 glass-panel rounded-2xl p-6 overflow-y-auto relative group scrollbar-hide flex flex-col gap-4">
-            {messages.length === 0 && !interimTranscript ? (
+            {transcriptHistory.length === 0 && !interimTranscript ? (
               <div className="absolute inset-0 flex flex-col items-center justify-center text-slate-600 gap-4">
                 <div className="w-16 h-16 rounded-full bg-white/5 flex items-center justify-center">
                   <Mic className="w-8 h-8 opacity-20" />
@@ -424,23 +318,18 @@ function App() {
               </div>
             ) : (
               <>
-                {messages.map((msg, idx) => (
-                  <div key={idx} className={`flex flex-col ${msg.senderId === myId ? 'items-end' : 'items-start'}`}>
-                    <span className="text-[10px] text-slate-500 mb-1 px-1">{msg.senderName}</span>
-                    <div className={`max-w-[85%] px-4 py-3 rounded-2xl text-sm leading-relaxed ${msg.senderId === myId
-                      ? 'bg-indigo-500/20 border border-indigo-500/20 text-indigo-100 rounded-tr-sm'
-                      : 'bg-white/5 border border-white/10 text-slate-200 rounded-tl-sm'
-                      }`}>
-                      {msg.text}
+                {transcriptHistory.map((segment, idx) => (
+                  <div key={idx} className="flex flex-col items-start">
+                    <div className="max-w-[100%] px-4 py-3 rounded-2xl text-sm leading-relaxed bg-white/5 border border-white/10 text-slate-200 rounded-tl-sm">
+                      {segment.text}
                     </div>
                   </div>
                 ))}
 
                 {/* Interim Result (Being spoken now) */}
                 {interimTranscript && (
-                  <div className="flex flex-col items-end opacity-70">
-                    <span className="text-[10px] text-slate-500 mb-1 px-1">You (Speaking...)</span>
-                    <div className="max-w-[85%] px-4 py-3 rounded-2xl text-sm leading-relaxed bg-indigo-500/10 border border-indigo-500/10 text-indigo-100/80 rounded-tr-sm italic">
+                  <div className="flex flex-col items-start opacity-70">
+                    <div className="max-w-[100%] px-4 py-3 rounded-2xl text-sm leading-relaxed bg-indigo-500/10 border border-indigo-500/10 text-indigo-100/80 rounded-tl-sm italic">
                       {interimTranscript}
                     </div>
                   </div>
@@ -516,7 +405,7 @@ function App() {
 
                 <button
                   onClick={handleSummarize}
-                  disabled={messages.length === 0 || isSummarizing}
+                  disabled={transcriptHistory.length === 0 || isSummarizing}
                   className="px-8 py-3 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-slate-300 transition-all disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-3 font-medium group"
                 >
                   {isSummarizing ? (
